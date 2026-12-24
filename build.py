@@ -38,6 +38,46 @@ ONCE = "https://canaloncetv.s3.amazonaws.com/REST/data/mdb/ec2/cartelera_mensual
 CATORCE = "https://canalcatorce.tv/api/cms/programacion-hoy?limit=10"
 
 
+# Text in English (the US copies of her ViX channels on Roku and Samsung) is kept off her TV: the same programme in
+# Spanish from another of the channel's guides replaces it; else an English synopsis is dropped, and so is an English
+# title (the TV then shows what the channel is about). Titles from the Mexican broadcast guides stay as Mexico names
+# them ("The Loud House").
+ENGLISH = set("""the and of with in on is are was were to for an his her their from by at this that these those who what
+    when where how she they it its be been has have had but not after before must while into about as or don doesn
+    isn wasn won can you your my we our will would should could than there season episode
+    love heart hearts wild head over heels night day days life dream dreams destiny passion secret secrets soul souls
+    fire sweet bitter beautiful rich poor girl girls woman women man men mother daughter sister brother family home
+    house time world way road sky star stars sun moon rain blood war game true lies truth betrayal revenge forbidden
+    eternal forever always never only first last little big black white blue gold golden silver dark light power
+    queen king prince princess lady lord devil heaven hell kiss desire promise hope faith fate story tale legend
+    mystery shadow shadows mask crown diamond flower garden storm sea ocean river island city street school death born
+    lost found broken hidden stolen crazy strong brave free alone together without beyond under against again twice
+    divine silent heels who knows mess angel's""".split())
+SPANISH = set("""el la los las de del y en con por para que un una unos unas su sus es al lo se como mas este esta estos
+    estas pero sin sobre entre cuando donde muy le les ya hay ser son fue tiene tienen hasta desde todo toda""".split())
+BROADCAST = {"mx", "once", "catorce"}
+
+
+def english(text):
+    """Is TEXT in English? Counts the little words each language cannot do without; accents count for Spanish."""
+    words = plain(text).split()
+    spanish = sum(w in SPANISH for w in words) + (2 if re.search(r"[áéíóúñ¿¡]", str(text or "").lower()) else 0)
+    return sum(w in ENGLISH for w in words) > spanish
+
+
+def in_spanish(programmes, titles_too):
+    out = []
+    for start, stop, title, sub, desc in programmes:
+        if " / " in title:  # "School Of Roars / Escuela De Rugidos": its Spanish half
+            title = next((half for half in reversed(title.split(" / ")) if not english(half)), title)
+        if english(desc):
+            desc = ""
+        if titles_too and english(title):
+            continue
+        out.append([start, stop, title, "" if english(sub) else sub, desc])
+    return out
+
+
 def plain(text):
     text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
@@ -104,7 +144,7 @@ def xmltv(raw, wanted, now):
                 el.clear()
                 continue
             if stop > window[0] and start < window[1]:
-                title = (el.findtext("title") or "").strip().rstrip(". ")
+                title = re.sub(r"\s*[-–]?\s*\b(Season|Temporada)\s+\d+\b.*$|\s+LATAM$", "", (el.findtext("title") or "").strip(), flags=re.I).rstrip(". ")
                 sub = (el.findtext("sub-title") or "").strip()
                 desc = (el.findtext("desc") or "").strip()
                 if plain(title) == names.get(cid):  # the title only repeats the channel's name:
@@ -194,6 +234,17 @@ def main():
             if by_source.get(source, {}).get(c["id"]):
                 guide[c["id"]] = by_source[source][c["id"]]
                 break
+    for c in wanted:  # a programme in English: the same one (same start, within 90 s) from another of its guides
+        mine = guide.get(c["id"])
+        others = [by_source[s][c["id"]] for s, _ in c["from"] if by_source.get(s, {}).get(c["id"]) and by_source[s][c["id"]] is not mine]
+        for p in (mine or []) if others else []:
+            if english(p[2]) or english(p[4]):
+                for q in (q for lst in others for q in lst if abs(q[0] - p[0]) <= 90000):
+                    if english(p[2]) and q[2] and not english(q[2]):
+                        p[2], p[3] = q[2], q[3]
+                    if english(p[4]) and q[4] and not english(q[4]):
+                        p[4] = q[4]
+                    break
     for c in wanted:  # a copy shifted in time (Azteca Uno -1 hora on Samsung TV Plus)
         if c.get("shift") and c.get("like") in guide:
             m = int(c["shift"]) * 60000
@@ -207,6 +258,13 @@ def main():
                 kept.append(channel)
     if kept:
         status["kept"] = kept
+    source = {c["id"]: (c["from"][0][0] if c["from"] else None) for c in wanted}
+    for c in wanted:
+        source[c["id"]] = source[c["id"]] or source.get(c.get("like"))
+    for channel in list(guide):
+        guide[channel] = in_spanish(guide[channel], source.get(channel) not in BROADCAST)
+        if not guide[channel]:
+            del guide[channel]
     if len(guide) < 5 and previous:
         print("too little came back; the published guide stays as it is", status, file=sys.stderr)
         return 0
