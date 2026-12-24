@@ -107,7 +107,9 @@ def xmltv(raw, wanted, now):
                 title = (el.findtext("title") or "").strip().rstrip(". ")
                 sub = (el.findtext("sub-title") or "").strip()
                 desc = (el.findtext("desc") or "").strip()
-                if title and plain(title) != names.get(cid):  # a title that only repeats the channel's name says nothing
+                if plain(title) == names.get(cid):  # the title only repeats the channel's name:
+                    title, sub = (f"«{sub}»", "") if sub else ("", "")  # one show all day (its episode says what is on), else a placeholder
+                if title:
                     found.setdefault(cid, []).append([start, stop, short(title, 80), short(sub, 60), short(desc)])
             el.clear()
     result = {}
