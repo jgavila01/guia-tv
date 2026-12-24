@@ -104,10 +104,10 @@ def xmltv(raw, wanted, now):
                 el.clear()
                 continue
             if stop > window[0] and start < window[1]:
-                title = (el.findtext("title") or "").strip()
+                title = (el.findtext("title") or "").strip().rstrip(". ")
                 sub = (el.findtext("sub-title") or "").strip()
                 desc = (el.findtext("desc") or "").strip()
-                if title:
+                if title and plain(title) != names.get(cid):  # a title that only repeats the channel's name says nothing
                     found.setdefault(cid, []).append([start, stop, short(title, 80), short(sub, 60), short(desc)])
             el.clear()
     result = {}
