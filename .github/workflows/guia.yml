@@ -4,6 +4,7 @@ name: guia
 # the repository does not grow; nothing is pushed when nothing changed). Every 20 days a one-line commit on main
 # keeps the schedule alive, because GitHub pauses scheduled workflows in public repositories after 60 quiet days.
 # The job does not fail when a guide does not answer: the published guide stays and the next run tries again.
+# (Schedule re-registered 24 Dec 2026: the first scheduled run had not come after 90 minutes.)
 on:
   schedule:
     - cron: "7,37 * * * *"
