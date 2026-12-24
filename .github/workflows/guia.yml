@@ -1,0 +1,60 @@
+name: guia
+
+# Every 30 minutes: rebuild guia.json from the public guides and publish it on the 'data' branch (force-pushed, so
+# the repository does not grow; nothing is pushed when nothing changed). Every 20 days a one-line commit on main
+# keeps the schedule alive, because GitHub pauses scheduled workflows in public repositories after 60 quiet days.
+# The job does not fail when a guide does not answer: the published guide stays and the next run tries again.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: guia
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Get the code and the published guide
+        run: |
+          git clone -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git show origin/data:guia.json > guia.json 2>/dev/null || rm -f guia.json
+
+      - name: Build the guide
+        run: python3 build.py
+
+      - name: Publish it
+        run: |
+          [ -s guia.json ] || { echo "no guide yet"; exit 0; }
+          if git show origin/data:guia.json 2>/dev/null | cmp -s - guia.json; then echo "unchanged"; exit 0; fi
+          cp guia.json "$RUNNER_TEMP/guia.json"
+          git checkout -q --orphan data-new
+          git rm -rq --cached . || true
+          cp "$RUNNER_TEMP/guia.json" guia.json
+          git add -f guia.json
+          git commit -qm "Guía $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -fq origin HEAD:data || echo "push failed; the next run tries again"
+          git checkout -qf main
+
+      - name: Keep the schedule alive
+        run: |
+          last=$(git log -1 --format=%ct origin/main)
+          if [ $(( $(date +%s) - last )) -gt $(( 20 * 86400 )) ]; then
+            git checkout -qf main
+            date -u +%Y-%m-%d > latido.txt
+            git add latido.txt
+            git commit -qm "Latido"
+            git push -q origin main || echo "push failed; the next run tries again"
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/guia.yml/enable" || true
+          fi
