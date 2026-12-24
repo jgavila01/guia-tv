@@ -13,6 +13,7 @@ import json
 import pathlib
 import re
 import sys
+import time
 import unicodedata
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -28,6 +29,11 @@ XMLTV = {
     "pluto-mx": "https://i.mjh.nz/PlutoTV/mx.xml.gz",
     "mx": "https://epgshare01.online/epgshare01/epg_ripper_MX1.xml.gz",
 }
+# i.mjh.nz sends its files from GitHub's raw server, which now and then answers "busy" (503): the same files are
+# asked again there directly and then from the jsDelivr copy of the same repository.
+MIRRORS = {"https://i.mjh.nz/": ["https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master/",
+                                 "https://cdn.jsdelivr.net/gh/matthuisman/i.mjh.nz@master/"]}
+AGENT = "guia-tv/1.0 (+https://github.com/jgavila01/guia-tv)"
 ONCE = "https://canaloncetv.s3.amazonaws.com/REST/data/mdb/ec2/cartelera_mensual.json"
 CATORCE = "https://canalcatorce.tv/api/cms/programacion-hoy?limit=10"
 
@@ -38,10 +44,20 @@ def plain(text):
 
 
 def get(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "guia-tv/1.0 (+https://github.com/jgavila01/guia-tv)"})
-    with urllib.request.urlopen(request, timeout=90) as reply:
-        data = reply.read()
-    return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+    """The body of URL, gunzipped. A server that fails is asked again a little later, and so are its mirrors."""
+    addresses = [url] + [m + url[len(p):] for p, copies in MIRRORS.items() if url.startswith(p) for m in copies]
+    last = None
+    for attempt, address in enumerate(addresses * 2):
+        if attempt:
+            time.sleep(min(20, 5 * attempt))
+        try:
+            request = urllib.request.Request(address, headers={"User-Agent": AGENT})
+            with urllib.request.urlopen(request, timeout=90) as reply:
+                data = reply.read()
+            return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+        except Exception as error:  # noqa: BLE001 - any failure: next address
+            last = error
+    raise last
 
 
 def when(stamp):
